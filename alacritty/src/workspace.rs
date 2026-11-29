@@ -29,13 +29,15 @@ pub struct SplitSizing {
 
 #[derive(Clone, Copy, Debug)]
 pub enum WorkspaceAction {
-    NewTab,
+    CreateSession(Option<Axis>),
     ClosePane,
+    #[cfg(not(target_os = "macos"))]
     NextTab,
+    #[cfg(not(target_os = "macos"))]
     PreviousTab,
     SelectTab(usize),
+    #[cfg(not(target_os = "macos"))]
     LastTab,
-    Split(Axis),
     NextPane,
     PreviousPane,
 }
@@ -310,6 +312,7 @@ impl Workspace {
         }
     }
 
+    #[cfg(any(test, not(target_os = "macos")))]
     pub fn cycle_tab(&mut self, forward: bool) {
         let count = self.tabs.len();
         self.active_tab = (self.active_tab + if forward { 1 } else { count - 1 }) % count;
@@ -359,9 +362,9 @@ mod tests {
 
     #[test]
     fn nested_splits_cover_odd_sized_viewport_without_overlap() {
-        let a = SessionId::new();
-        let b = SessionId::new();
-        let c = SessionId::new();
+        let a = SessionId::allocate();
+        let b = SessionId::allocate();
+        let c = SessionId::allocate();
         let mut workspace = Workspace::new(a);
         workspace.split(b, Axis::Horizontal);
         workspace.split(c, Axis::Vertical);
@@ -385,9 +388,9 @@ mod tests {
 
     #[test]
     fn dragging_outer_divider_preserves_minimum_size_of_nested_parallel_splits() {
-        let first = SessionId::new();
-        let second = SessionId::new();
-        let third = SessionId::new();
+        let first = SessionId::allocate();
+        let second = SessionId::allocate();
+        let third = SessionId::allocate();
         let mut workspace = Workspace::new(first);
         workspace.split(second, Axis::Horizontal);
         workspace.split(third, Axis::Horizontal);
@@ -409,8 +412,8 @@ mod tests {
 
     #[test]
     fn closing_background_tab_preserves_active_session() {
-        let a = SessionId::new();
-        let b = SessionId::new();
+        let a = SessionId::allocate();
+        let b = SessionId::allocate();
         let mut workspace = Workspace::new(a);
         workspace.new_tab(b);
         assert!(workspace.remove(a));
@@ -421,9 +424,9 @@ mod tests {
 
     #[test]
     fn closing_split_collapses_layout_and_keeps_other_session_ids() {
-        let a = SessionId::new();
-        let b = SessionId::new();
-        let c = SessionId::new();
+        let a = SessionId::allocate();
+        let b = SessionId::allocate();
+        let c = SessionId::allocate();
         let mut workspace = Workspace::new(a);
         workspace.split(b, Axis::Horizontal);
         workspace.split(c, Axis::Vertical);
@@ -439,9 +442,9 @@ mod tests {
 
     #[test]
     fn tab_and_pane_navigation_wrap_independently() {
-        let a = SessionId::new();
-        let b = SessionId::new();
-        let c = SessionId::new();
+        let a = SessionId::allocate();
+        let b = SessionId::allocate();
+        let c = SessionId::allocate();
         let mut workspace = Workspace::new(a);
         workspace.split(b, Axis::Horizontal);
         workspace.new_tab(c);

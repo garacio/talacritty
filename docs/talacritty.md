@@ -94,7 +94,8 @@ Supported actions include `CreateNewTab`, `SelectNextTab`, `SelectPreviousTab`,
 
 ## Implementation boundaries
 
-- `alacritty_terminal` is reused without source changes.
+- Terminal emulation reuses `alacritty_terminal`. The fork carries a Clippy compatibility
+  fix in the Unix PTY launcher.
 - `session.rs` owns terminal state, PTY lifetime and stable, never-reused `SessionId`s.
 - `workspace.rs` owns tab order, focused panes and the split tree; it has no GPU or PTY resources.
 - `window_context/workspace.rs` routes native input to the focused session and terminal events to their

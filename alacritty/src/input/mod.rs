@@ -357,9 +357,11 @@ impl<T: EventListener> Execute<T> for Action {
             Action::Quit => ctx.close_terminal(),
             Action::ClosePane => ctx.workspace_action(WorkspaceAction::ClosePane),
             Action::SplitHorizontal => {
-                ctx.workspace_action(WorkspaceAction::Split(Axis::Horizontal))
+                ctx.workspace_action(WorkspaceAction::CreateSession(Some(Axis::Horizontal)))
             },
-            Action::SplitVertical => ctx.workspace_action(WorkspaceAction::Split(Axis::Vertical)),
+            Action::SplitVertical => {
+                ctx.workspace_action(WorkspaceAction::CreateSession(Some(Axis::Vertical)))
+            },
             Action::SelectNextPane => ctx.workspace_action(WorkspaceAction::NextPane),
             Action::SelectPreviousPane => ctx.workspace_action(WorkspaceAction::PreviousPane),
             Action::IncreaseFontSize => ctx.change_font_size(FONT_SIZE_STEP),
@@ -419,7 +421,7 @@ impl<T: EventListener> Execute<T> for Action {
             Action::ClearHistory => ctx.terminal_mut().clear_screen(ClearMode::Saved),
             Action::ClearLogNotice => ctx.pop_message(),
             #[cfg(not(target_os = "macos"))]
-            Action::CreateNewTab => ctx.workspace_action(WorkspaceAction::NewTab),
+            Action::CreateNewTab => ctx.workspace_action(WorkspaceAction::CreateSession(None)),
             #[cfg(not(target_os = "macos"))]
             Action::SelectNextTab => ctx.workspace_action(WorkspaceAction::NextTab),
             #[cfg(not(target_os = "macos"))]
@@ -1378,7 +1380,7 @@ mod tests {
                 let mut message_buffer = MessageBuffer::default();
 
                 let context = ActionContext {
-                    session_id: SessionId::new(),
+                    session_id: SessionId::allocate(),
                     terminal: &mut terminal,
                     mouse: &mut mouse,
                     size_info: &size,

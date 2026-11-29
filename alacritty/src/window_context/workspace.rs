@@ -375,9 +375,9 @@ impl WindowContext {
     ) {
         self.split_drag = None;
         match action {
-            WorkspaceAction::NewTab | WorkspaceAction::Split(_) => {
+            WorkspaceAction::CreateSession(split_axis) => {
                 let current = &self.sessions[&self.workspace.active()];
-                if let WorkspaceAction::Split(axis) = action {
+                if let Some(axis) = split_axis {
                     let size = current.view.size_info;
                     let enough = match axis {
                         Axis::Horizontal => {
@@ -417,10 +417,9 @@ impl WindowContext {
                     Ok(session) => {
                         let id = session.id;
                         self.sessions.insert(id, session);
-                        match action {
-                            WorkspaceAction::NewTab => self.workspace.new_tab(id),
-                            WorkspaceAction::Split(axis) => self.workspace.split(id, axis),
-                            _ => unreachable!(),
+                        match split_axis {
+                            Some(axis) => self.workspace.split(id, axis),
+                            None => self.workspace.new_tab(id),
                         }
                     },
                     Err(err) => {
@@ -437,9 +436,12 @@ impl WindowContext {
                 self.close_session(self.workspace.active());
                 return;
             },
+            #[cfg(not(target_os = "macos"))]
             WorkspaceAction::NextTab => self.workspace.cycle_tab(true),
+            #[cfg(not(target_os = "macos"))]
             WorkspaceAction::PreviousTab => self.workspace.cycle_tab(false),
             WorkspaceAction::SelectTab(index) => self.workspace.select(index),
+            #[cfg(not(target_os = "macos"))]
             WorkspaceAction::LastTab => self.workspace.select(self.workspace.tabs.len() - 1),
             WorkspaceAction::NextPane => self.workspace.cycle_pane(true),
             WorkspaceAction::PreviousPane => self.workspace.cycle_pane(false),

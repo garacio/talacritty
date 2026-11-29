@@ -28,8 +28,9 @@ use crate::event::{Event, EventProxy, InlineSearchState, Mouse, SearchState, Tou
 pub struct SessionId(usize);
 
 impl SessionId {
-    pub fn new() -> Self {
+    pub fn allocate() -> Self {
         static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+        #[allow(deprecated, reason = "AtomicUsize::try_update is unavailable on Rust 1.85")]
         let id = NEXT_ID
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
             .expect("terminal session ID space exhausted");
@@ -71,7 +72,7 @@ impl TerminalSession {
         let mut pty_config = config.pty_config();
         options.terminal_options.override_pty_config(&mut pty_config);
 
-        let id = SessionId::new();
+        let id = SessionId::allocate();
         let event_proxy = EventProxy::new(proxy, window_id, id);
         let terminal = Term::new(config.term_options(), &size, event_proxy.clone());
         let terminal = Arc::new(FairMutex::new(terminal));
@@ -140,7 +141,9 @@ mod tests {
     #[test]
     fn session_ids_are_unique_across_threads() {
         let threads: Vec<_> = (0..4)
-            .map(|_| std::thread::spawn(|| (0..128).map(|_| SessionId::new()).collect::<Vec<_>>()))
+            .map(|_| {
+                std::thread::spawn(|| (0..128).map(|_| SessionId::allocate()).collect::<Vec<_>>())
+            })
             .collect();
         let ids: std::collections::HashSet<_> =
             threads.into_iter().flat_map(|thread| thread.join().unwrap()).collect();

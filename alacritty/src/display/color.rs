@@ -1,3 +1,5 @@
+// Modified by the Talacritty project.
+
 use std::fmt::{self, Display, Formatter};
 use std::ops::{Add, Deref, Index, IndexMut, Mul};
 use std::str::FromStr;
@@ -175,6 +177,14 @@ impl IndexMut<NamedColor> for List {
 pub struct Rgb(pub VteRgb);
 
 impl Rgb {
+    /// Blend this color toward another using a weight between zero and one.
+    pub fn mix(self, tint: Self, amount: f32) -> Self {
+        let channel = |base: u8, tint: u8| {
+            (f32::from(base) + (f32::from(tint) - f32::from(base)) * amount).round() as u8
+        };
+        Self::new(channel(self.r, tint.r), channel(self.g, tint.g), channel(self.b, tint.b))
+    }
+
     #[inline]
     pub const fn new(r: u8, g: u8, b: u8) -> Self {
         Self(VteRgb { r, g, b })

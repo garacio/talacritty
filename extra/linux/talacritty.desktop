@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Talacritty
+GenericName=Terminal
+GenericName[ru]=Терминал
+Comment=Terminal with tabs and split panes
+Comment[ru]=Терминал с вкладками и разделением окна
+TryExec=/usr/bin/talacritty
+Exec=/usr/bin/talacritty --class talacritty
+Icon=talacritty
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupNotify=true
+StartupWMClass=talacritty

@@ -1,3 +1,23 @@
+# Talacritty — tabs and splits for Alacritty
+
+Talacritty is an experimental Linux fork of [Alacritty](https://github.com/alacritty/alacritty).
+This README was modified by the Talacritty project.
+It reuses Alacritty's terminal core, PTY handling, input protocols and OpenGL renderer,
+adding window-local tabs and nested split panes. This is an independent project;
+the Alacritty authors do not maintain these additions.
+
+Build with `cargo build --release -p alacritty` and run `target/release/talacritty`.
+See [Talacritty usage, architecture and verification](docs/talacritty.md) for shortcuts,
+configuration compatibility, known limitations and the upstream update strategy.
+Talacritty's changes are available under [Apache 2.0](LICENSE-APACHE).
+The Alacritty configuration crates retain their dual [MIT](LICENSE-MIT) or Apache 2.0 license.
+The application icon comes from Alacritty's compatibility artwork, based on the design
+[contributed by @net](https://github.com/alacritty/alacritty/issues/285#issuecomment-324939648).
+
+The documentation below describes upstream Alacritty and links to its releases and install scripts.
+
+---
+
 <p align="center">
     <img width="200" alt="Alacritty Logo" src="https://raw.githubusercontent.com/alacritty/alacritty/master/extra/logo/compat/alacritty-term%2Bscanlines.png">
 </p>

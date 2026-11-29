@@ -1,3 +1,5 @@
+// Modified by the Talacritty project.
+
 #![allow(clippy::enum_glob_use)]
 
 use std::fmt::{self, Debug, Display};
@@ -222,6 +224,21 @@ pub enum Action {
 
     /// Create new window in a tab.
     CreateNewTab,
+
+    /// Close the focused terminal pane.
+    ClosePane,
+
+    /// Split the focused pane into left and right panes.
+    SplitHorizontal,
+
+    /// Split the focused pane into top and bottom panes.
+    SplitVertical,
+
+    /// Focus the next pane in layout order.
+    SelectNextPane,
+
+    /// Focus the previous pane in layout order.
+    SelectPreviousPane,
 
     /// Toggle fullscreen.
     ToggleFullscreen,
@@ -563,7 +580,19 @@ fn common_keybindings() -> Vec<KeyBinding> {
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", test)))]
 pub fn platform_key_bindings() -> Vec<KeyBinding> {
-    common_keybindings()
+    let mut bindings = common_keybindings();
+    bindings.extend(bindings!(
+        KeyBinding;
+        "t", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::CreateNewTab;
+        "w", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::ClosePane;
+        PageDown, ModifiersState::CONTROL; Action::SelectNextTab;
+        PageUp, ModifiersState::CONTROL; Action::SelectPreviousTab;
+        "d", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::SplitHorizontal;
+        "e", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::SplitVertical;
+        Tab, ModifiersState::CONTROL; Action::SelectNextPane;
+        Tab, ModifiersState::CONTROL | ModifiersState::SHIFT; Action::SelectPreviousPane;
+    ));
+    bindings
 }
 
 #[cfg(all(target_os = "windows", not(test)))]

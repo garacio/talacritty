@@ -1,3 +1,5 @@
+// Modified by the Talacritty project.
+
 use std::collections::HashMap;
 use std::mem;
 
@@ -477,10 +479,10 @@ impl RectShaderProgram {
                 gl::Uniform1f(u_cell_height, size_info.cell_height());
             }
             if let Some(u_padding_y) = self.u_padding_y {
-                gl::Uniform1f(u_padding_y, padding_y);
+                gl::Uniform1f(u_padding_y, size_info.viewport_y() + padding_y);
             }
             if let Some(u_padding_x) = self.u_padding_x {
-                gl::Uniform1f(u_padding_x, size_info.padding_x());
+                gl::Uniform1f(u_padding_x, size_info.origin_x() + size_info.padding_x());
             }
             if let Some(u_underline_position) = self.u_underline_position {
                 gl::Uniform1f(u_underline_position, underline_position);

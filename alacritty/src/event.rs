@@ -1,10 +1,11 @@
+// Modified by the Talacritty project.
+
 //! Process window events.
 
 use crate::ConfigMonitor;
 use glutin::config::GetGlConfig;
 use std::borrow::Cow;
 use std::cmp::min;
-use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::error::Error;
 use std::ffi::OsStr;
@@ -49,13 +50,13 @@ use crate::cli::{IpcConfig, ParsedOptions};
 use crate::cli::{Options as CliOptions, WindowOptions};
 use crate::clipboard::Clipboard;
 use crate::config::ui_config::{HintAction, HintInternalAction};
-use crate::config::{self, UiConfig};
+use crate::config::{self, Action, UiConfig};
 #[cfg(not(windows))]
 use crate::daemon::foreground_process_path;
 use crate::daemon::spawn_daemon;
 use crate::display::color::Rgb;
 use crate::display::hint::HintMatch;
-use crate::display::window::{ImeInhibitor, Window};
+use crate::display::window::Window;
 use crate::display::{Display, Preedit, SizeInfo};
 use crate::input::{self, ActionContext as _, FONT_SIZE_STEP};
 use crate::logging::{LOG_TARGET_CONFIG, LOG_TARGET_WINIT};
@@ -63,7 +64,9 @@ use crate::message_bar::{Message, MessageBuffer};
 #[cfg(unix)]
 use crate::polling::ipc::{self, SocketReply};
 use crate::scheduler::{Scheduler, TimerId, Topic};
+use crate::session::SessionId;
 use crate::window_context::WindowContext;
+use crate::workspace::{Workspace, WorkspaceAction};
 
 /// Duration after the last user input until an unlimited search is performed.
 pub const TYPING_SEARCH_DELAY: Duration = Duration::from_millis(500);
@@ -287,6 +290,16 @@ impl ApplicationHandler<Event> for Processor {
             info!(target: LOG_TARGET_WINIT, "{event:?}");
         }
 
+        // Queued events may outlive their session. Never deliver them to its replacement.
+        if let Some(session_id) = event.session_id {
+            let Some(window) = event.window_id.and_then(|id| self.windows.get(&id)) else {
+                return;
+            };
+            if !window.contains_session(session_id) {
+                return;
+            }
+        }
+
         // Handle events which don't mandate the WindowId.
         match (event.payload, event.window_id.as_ref()) {
             // Process IPC config update.
@@ -408,35 +421,10 @@ impl ApplicationHandler<Event> for Processor {
             },
             (EventType::Terminal(TerminalEvent::Wakeup), Some(window_id)) => {
                 if let Some(window_context) = self.windows.get_mut(window_id) {
-                    window_context.dirty = true;
-                    if window_context.display.window.has_frame {
+                    window_context.wakeup(event.session_id);
+                    if window_context.dirty && window_context.display.window.has_frame {
                         window_context.display.window.request_redraw();
                     }
-                }
-            },
-            (EventType::Terminal(TerminalEvent::Exit), Some(window_id)) => {
-                // Remove the closed terminal.
-                let window_context = match self.windows.entry(*window_id) {
-                    // Don't exit when terminal exits if user asked to hold the window.
-                    Entry::Occupied(window_context)
-                        if !window_context.get().display.window.hold =>
-                    {
-                        window_context.remove()
-                    },
-                    _ => return,
-                };
-
-                // Unschedule pending events.
-                self.scheduler.unschedule_window(window_context.id());
-
-                // Shutdown if no more terminals are open.
-                if self.windows.is_empty() && !self.cli_options.daemon {
-                    // Write ref tests of last window to disk.
-                    if self.config.debug.ref_test {
-                        window_context.write_ref_test_results();
-                    }
-
-                    event_loop.exit();
                 }
             },
             // NOTE: This event bypasses batching to minimize input latency.
@@ -456,7 +444,11 @@ impl ApplicationHandler<Event> for Processor {
                         &self.proxy,
                         &mut self.clipboard,
                         &mut self.scheduler,
-                        WinitEvent::UserEvent(Event::new(payload, *window_id)),
+                        WinitEvent::UserEvent(Event {
+                            payload,
+                            window_id: Some(*window_id),
+                            session_id: event.session_id,
+                        }),
                     );
                 }
             },
@@ -478,6 +470,18 @@ impl ApplicationHandler<Event> for Processor {
                 &mut self.scheduler,
                 WinitEvent::AboutToWait,
             );
+        }
+
+        self.windows.retain(|id, window| {
+            if window.is_empty() {
+                self.scheduler.unschedule_window(*id);
+                false
+            } else {
+                true
+            }
+        });
+        if self.windows.is_empty() && !self.cli_options.daemon {
+            event_loop.exit();
         }
 
         // Update the scheduler after event processing to ensure
@@ -522,13 +526,21 @@ pub struct Event {
     /// Limit event to a specific window.
     window_id: Option<WindowId>,
 
+    /// Limit terminal events and interaction timers to their originating session.
+    pub session_id: Option<SessionId>,
+
     /// Event payload.
-    payload: EventType,
+    pub payload: EventType,
 }
 
 impl Event {
     pub fn new<I: Into<Option<WindowId>>>(payload: EventType, window_id: I) -> Self {
-        Self { window_id: window_id.into(), payload }
+        Self { window_id: window_id.into(), session_id: None, payload }
+    }
+
+    pub fn with_session(mut self, session_id: SessionId) -> Self {
+        self.session_id = Some(session_id);
+        self
     }
 }
 
@@ -661,6 +673,11 @@ impl Default for InlineSearchState {
 }
 
 pub struct ActionContext<'a, N, T> {
+    pub session_id: SessionId,
+    pub hold: &'a mut bool,
+    pub workspace_actions: &'a mut Vec<WorkspaceAction>,
+    pub workspace: &'a Workspace,
+    pub vi_ime_inhibited: &'a mut bool,
     pub notifier: &'a mut N,
     pub terminal: &'a mut Term<T>,
     pub clipboard: &'a mut Clipboard,
@@ -688,6 +705,34 @@ pub struct ActionContext<'a, N, T> {
 }
 
 impl<'a, N: Notify + 'a, T: EventListener> input::ActionContext<T> for ActionContext<'a, N, T> {
+    fn session_id(&self) -> SessionId {
+        self.session_id
+    }
+
+    fn key_binding_available(&self, action: &Action) -> bool {
+        match action {
+            Action::SelectNextPane | Action::SelectPreviousPane => {
+                self.workspace.tabs[self.workspace.active_tab].is_split()
+            },
+            #[cfg(not(target_os = "macos"))]
+            Action::SelectNextTab | Action::SelectPreviousTab => self.workspace.tabs.len() > 1,
+            _ => true,
+        }
+    }
+
+    fn set_vi_ime_inhibited(&mut self, inhibited: bool) {
+        *self.vi_ime_inhibited = inhibited;
+    }
+
+    fn close_terminal(&mut self) {
+        *self.hold = false;
+        self.terminal.exit();
+    }
+
+    fn workspace_action(&mut self, action: WorkspaceAction) {
+        self.workspace_actions.push(action);
+    }
+
     #[inline]
     fn write_to_pty<B: Into<Cow<'static, [u8]>>>(&self, val: B) {
         self.notifier.notify(val);
@@ -974,7 +1019,7 @@ impl<'a, N: Notify + 'a, T: EventListener> input::ActionContext<T> for ActionCon
         }
 
         // Remove vi mode IME inhibitor, so the user can input the target character.
-        self.window().set_ime_inhibitor(ImeInhibitor::VI, false);
+        self.set_vi_ime_inhibited(false);
 
         self.display.damage_tracker.frame().mark_fully_damaged();
         self.display.pending_update.dirty = true;
@@ -1035,7 +1080,8 @@ impl<'a, N: Notify + 'a, T: EventListener> input::ActionContext<T> for ActionCon
         }
 
         // Force unlimited search if the previous one was interrupted.
-        let timer_id = TimerId::new(Topic::DelayedSearch, self.display.window.id());
+        let timer_id =
+            TimerId::for_session(Topic::DelayedSearch, self.display.window.id(), self.session_id);
         if self.scheduler.scheduled(timer_id) {
             self.goto_match(None);
         }
@@ -1200,7 +1246,8 @@ impl<'a, N: Notify + 'a, T: EventListener> input::ActionContext<T> for ActionCon
     #[inline]
     fn on_typing_start(&mut self) {
         // Disable cursor blinking.
-        let timer_id = TimerId::new(Topic::BlinkCursor, self.display.window.id());
+        let timer_id =
+            TimerId::for_session(Topic::BlinkCursor, self.display.window.id(), self.session_id);
         if self.scheduler.unschedule(timer_id).is_some() {
             self.schedule_blinking();
 
@@ -1429,7 +1476,7 @@ impl<'a, N: Notify + 'a, T: EventListener> input::ActionContext<T> for ActionCon
         }
 
         // We don't want IME in Vi mode.
-        self.window().set_ime_inhibitor(ImeInhibitor::VI, !was_in_vi_mode);
+        self.set_vi_ime_inhibited(!was_in_vi_mode);
 
         self.terminal.toggle_vi_mode();
 
@@ -1471,7 +1518,7 @@ impl<'a, N: Notify + 'a, T: EventListener> input::ActionContext<T> for ActionCon
 
         self.inline_search_state.char_pending = false;
         self.inline_search_state.character = Some(c);
-        self.window().set_ime_inhibitor(ImeInhibitor::VI, true);
+        self.set_vi_ime_inhibited(true);
 
         // Immediately move to the captured character.
         self.inline_search_next();
@@ -1529,7 +1576,8 @@ impl<'a, N: Notify + 'a, T: EventListener> ActionContext<'a, N, T> {
     /// Reset terminal to the state before search was started.
     fn search_reset_state(&mut self) {
         // Unschedule pending timers.
-        let timer_id = TimerId::new(Topic::DelayedSearch, self.display.window.id());
+        let timer_id =
+            TimerId::for_session(Topic::DelayedSearch, self.display.window.id(), self.session_id);
         self.scheduler.unschedule(timer_id);
 
         // Clear focused match.
@@ -1583,16 +1631,25 @@ impl<'a, N: Notify + 'a, T: EventListener> ActionContext<'a, N, T> {
                 self.search_state.display_offset_delta += old_offset - display_offset as i32;
 
                 // Since we found a result, we require no delayed re-search.
-                let timer_id = TimerId::new(Topic::DelayedSearch, self.display.window.id());
+                let timer_id = TimerId::for_session(
+                    Topic::DelayedSearch,
+                    self.display.window.id(),
+                    self.session_id,
+                );
                 self.scheduler.unschedule(timer_id);
             },
             // Reset viewport only when we know there is no match, to prevent unnecessary jumping.
             None if limit.is_none() => self.search_reset_state(),
             None => {
                 // Schedule delayed search if we ran into our search limit.
-                let timer_id = TimerId::new(Topic::DelayedSearch, self.display.window.id());
+                let timer_id = TimerId::for_session(
+                    Topic::DelayedSearch,
+                    self.display.window.id(),
+                    self.session_id,
+                );
                 if !self.scheduler.scheduled(timer_id) {
-                    let event = Event::new(EventType::SearchNext, self.display.window.id());
+                    let event = Event::new(EventType::SearchNext, self.display.window.id())
+                        .with_session(self.session_id);
                     self.scheduler.schedule(event, TYPING_SEARCH_DELAY, false, timer_id);
                 }
 
@@ -1607,7 +1664,7 @@ impl<'a, N: Notify + 'a, T: EventListener> ActionContext<'a, N, T> {
     /// Cleanup the search state.
     fn exit_search(&mut self) {
         let vi_mode = self.terminal.mode().contains(TermMode::VI);
-        self.window().set_ime_inhibitor(ImeInhibitor::VI, vi_mode);
+        self.set_vi_ime_inhibited(vi_mode);
 
         self.display.damage_tracker.frame().mark_fully_damaged();
         self.display.pending_update.dirty = true;
@@ -1634,8 +1691,16 @@ impl<'a, N: Notify + 'a, T: EventListener> ActionContext<'a, N, T> {
 
         // Update cursor blinking state.
         let window_id = self.display.window.id();
-        self.scheduler.unschedule(TimerId::new(Topic::BlinkCursor, window_id));
-        self.scheduler.unschedule(TimerId::new(Topic::BlinkTimeout, window_id));
+        self.scheduler.unschedule(TimerId::for_session(
+            Topic::BlinkCursor,
+            window_id,
+            self.session_id,
+        ));
+        self.scheduler.unschedule(TimerId::for_session(
+            Topic::BlinkTimeout,
+            window_id,
+            self.session_id,
+        ));
 
         // Reset blinking timeout.
         *self.cursor_blink_timed_out = false;
@@ -1651,8 +1716,8 @@ impl<'a, N: Notify + 'a, T: EventListener> ActionContext<'a, N, T> {
 
     fn schedule_blinking(&mut self) {
         let window_id = self.display.window.id();
-        let timer_id = TimerId::new(Topic::BlinkCursor, window_id);
-        let event = Event::new(EventType::BlinkCursor, window_id);
+        let timer_id = TimerId::for_session(Topic::BlinkCursor, window_id, self.session_id);
+        let event = Event::new(EventType::BlinkCursor, window_id).with_session(self.session_id);
         let blinking_interval = Duration::from_millis(self.config.cursor.blink_interval());
         self.scheduler.schedule(event, blinking_interval, true, timer_id);
     }
@@ -1664,8 +1729,9 @@ impl<'a, N: Notify + 'a, T: EventListener> ActionContext<'a, N, T> {
         }
 
         let window_id = self.display.window.id();
-        let event = Event::new(EventType::BlinkCursorTimeout, window_id);
-        let timer_id = TimerId::new(Topic::BlinkTimeout, window_id);
+        let event =
+            Event::new(EventType::BlinkCursorTimeout, window_id).with_session(self.session_id);
+        let timer_id = TimerId::for_session(Topic::BlinkTimeout, window_id, self.session_id);
 
         self.scheduler.schedule(event, blinking_timeout, false, timer_id);
     }
@@ -1853,7 +1919,11 @@ impl input::Processor<EventProxy, ActionContext<'_, Notifier, EventProxy>> {
                 },
                 EventType::BlinkCursorTimeout => {
                     // Disable blinking after timeout reached.
-                    let timer_id = TimerId::new(Topic::BlinkCursor, self.ctx.display.window.id());
+                    let timer_id = TimerId::for_session(
+                        Topic::BlinkCursor,
+                        self.ctx.display.window.id(),
+                        self.ctx.session_id,
+                    );
                     self.ctx.scheduler.unschedule(timer_id);
                     *self.ctx.cursor_blink_timed_out = true;
                     self.ctx.display.cursor_hidden = false;
@@ -1939,8 +2009,7 @@ impl input::Processor<EventProxy, ActionContext<'_, Notifier, EventProxy>> {
                 match event {
                     WindowEvent::CloseRequested => {
                         // User asked to close the window, so no need to hold it.
-                        self.ctx.window().hold = false;
-                        self.ctx.terminal.exit();
+                        self.ctx.close_terminal();
                     },
                     WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                         let old_scale_factor =
@@ -1985,6 +2054,10 @@ impl input::Processor<EventProxy, ActionContext<'_, Notifier, EventProxy>> {
                     WindowEvent::Focused(is_focused) => {
                         self.ctx.terminal.is_focused = is_focused;
 
+                        if !is_focused {
+                            self.ctx.display.ime.set_preedit(None);
+                        }
+
                         // When the unfocused hollow is used we must redraw on focus change.
                         if self.ctx.config.cursor.unfocused_hollow {
                             *self.ctx.dirty = true;
@@ -1997,9 +2070,6 @@ impl input::Processor<EventProxy, ActionContext<'_, Notifier, EventProxy>> {
 
                         self.ctx.update_cursor_blinking();
                         self.on_focus_change(is_focused);
-
-                        // Ensure IME is disabled while unfocused.
-                        self.ctx.window().set_ime_inhibitor(ImeInhibitor::FOCUS, !is_focused);
                     },
                     WindowEvent::Occluded(occluded) => {
                         *self.ctx.occluded = occluded;
@@ -2073,21 +2143,23 @@ impl input::Processor<EventProxy, ActionContext<'_, Notifier, EventProxy>> {
 pub struct EventProxy {
     proxy: EventLoopProxy<Event>,
     window_id: WindowId,
+    session_id: SessionId,
 }
 
 impl EventProxy {
-    pub fn new(proxy: EventLoopProxy<Event>, window_id: WindowId) -> Self {
-        Self { proxy, window_id }
+    pub fn new(proxy: EventLoopProxy<Event>, window_id: WindowId, session_id: SessionId) -> Self {
+        Self { proxy, window_id, session_id }
     }
 
     /// Send an event to the event loop.
     pub fn send_event(&self, event: EventType) {
-        let _ = self.proxy.send_event(Event::new(event, self.window_id));
+        let _ =
+            self.proxy.send_event(Event::new(event, self.window_id).with_session(self.session_id));
     }
 }
 
 impl EventListener for EventProxy {
     fn send_event(&self, event: TerminalEvent) {
-        let _ = self.proxy.send_event(Event::new(event.into(), self.window_id));
+        self.send_event(event.into());
     }
 }

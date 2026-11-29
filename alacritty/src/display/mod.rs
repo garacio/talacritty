@@ -1,3 +1,5 @@
+// Modified by the Talacritty project.
+
 //! The display subsystem including window management, font rasterization, and
 //! GPU drawing.
 
@@ -51,6 +53,7 @@ use crate::display::hint::{HintMatch, HintState};
 use crate::display::meter::Meter;
 use crate::display::window::Window;
 use crate::event::{Event, EventType, Mouse, SearchState};
+use crate::gl;
 use crate::message_bar::{MessageBuffer, MessageType};
 use crate::renderer::rects::{RenderLine, RenderLines, RenderRect};
 use crate::renderer::{self, GlyphCache, Renderer, platform};
@@ -61,6 +64,7 @@ pub mod color;
 pub mod content;
 pub mod cursor;
 pub mod hint;
+pub mod tab_bar;
 pub mod window;
 
 mod bell;
@@ -143,6 +147,13 @@ impl From<glutin::error::Error> for Error {
 /// Terminal size info.
 #[derive(Serialize, Deserialize, Debug, Copy, Clone, PartialEq, Eq)]
 pub struct SizeInfo<T = f32> {
+    /// Pane origin in window coordinates and the complete framebuffer height.
+    #[serde(default)]
+    origin_x: T,
+    #[serde(default)]
+    origin_y: T,
+    #[serde(default)]
+    framebuffer_height: T,
     /// Terminal window width.
     width: T,
 
@@ -171,6 +182,9 @@ pub struct SizeInfo<T = f32> {
 impl From<SizeInfo<f32>> for SizeInfo<u32> {
     fn from(size_info: SizeInfo<f32>) -> Self {
         Self {
+            origin_x: size_info.origin_x as u32,
+            origin_y: size_info.origin_y as u32,
+            framebuffer_height: size_info.framebuffer_height as u32,
             width: size_info.width as u32,
             height: size_info.height as u32,
             cell_width: size_info.cell_width as u32,
@@ -195,6 +209,14 @@ impl From<SizeInfo<f32>> for WindowSize {
 }
 
 impl<T: Clone + Copy> SizeInfo<T> {
+    pub fn origin_x(&self) -> T {
+        self.origin_x
+    }
+
+    pub fn origin_y(&self) -> T {
+        self.origin_y
+    }
+
     #[inline]
     pub fn width(&self) -> T {
         self.width
@@ -227,6 +249,22 @@ impl<T: Clone + Copy> SizeInfo<T> {
 }
 
 impl SizeInfo<f32> {
+    pub fn set_cell_dimensions(&mut self, width: f32, height: f32) {
+        self.cell_width = width;
+        self.cell_height = height;
+    }
+
+    pub fn with_origin(mut self, x: f32, y: f32, framebuffer_height: f32) -> Self {
+        self.origin_x = x;
+        self.origin_y = y;
+        self.framebuffer_height = framebuffer_height;
+        self
+    }
+
+    pub fn viewport_y(&self) -> f32 {
+        self.framebuffer_height - self.origin_y - self.height
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         width: f32,
@@ -249,6 +287,9 @@ impl SizeInfo<f32> {
         let columns = cmp::max(columns as usize, MIN_COLUMNS);
 
         SizeInfo {
+            origin_x: 0.,
+            origin_y: 0.,
+            framebuffer_height: height,
             width,
             height,
             cell_width,
@@ -310,6 +351,17 @@ pub struct DisplayUpdate {
 }
 
 impl DisplayUpdate {
+    pub fn merge(&mut self, update: Self) {
+        self.dirty |= update.dirty;
+        self.cursor_dirty |= update.cursor_dirty;
+        if update.font.is_some() {
+            self.font = update.font;
+        }
+        if update.dimensions.is_some() {
+            self.dimensions = update.dimensions;
+        }
+    }
+
     pub fn dimensions(&self) -> Option<PhysicalSize<u32>> {
         self.dimensions
     }
@@ -339,6 +391,68 @@ impl DisplayUpdate {
 }
 
 /// The display wraps a window, font rasterizer, and GPU renderer.
+/// Interaction and drawing state that belongs to a pane rather than the GPU surface.
+pub struct PaneState {
+    pub size_info: SizeInfo,
+    highlighted_hint: Option<HintMatch>,
+    highlighted_hint_age: usize,
+    vi_highlighted_hint: Option<HintMatch>,
+    vi_highlighted_hint_age: usize,
+    cursor_hidden: bool,
+    visual_bell: VisualBell,
+    hint_state: HintState,
+    ime_preedit: Option<Preedit>,
+    damage_tracker: DamageTracker,
+    hint_mouse_point: Option<Point>,
+    pending_update: DisplayUpdate,
+    pub split: bool,
+}
+
+impl PaneState {
+    pub fn update_config(&mut self, config: &UiConfig) {
+        self.visual_bell.update_config(&config.bell);
+        self.hint_state.update_alphabet(config.hints.alphabet());
+        self.damage_tracker.debug = config.debug.highlight_damage;
+    }
+
+    pub fn new(size_info: SizeInfo, config: &UiConfig) -> Self {
+        let mut damage_tracker = DamageTracker::new(size_info.screen_lines(), size_info.columns());
+        damage_tracker.debug = config.debug.highlight_damage;
+        Self {
+            size_info,
+            damage_tracker,
+            visual_bell: VisualBell::from(&config.bell),
+            hint_state: HintState::new(config.hints.alphabet()),
+            highlighted_hint: None,
+            highlighted_hint_age: 0,
+            vi_highlighted_hint: None,
+            vi_highlighted_hint_age: 0,
+            cursor_hidden: false,
+            ime_preedit: None,
+            hint_mouse_point: None,
+            pending_update: Default::default(),
+            split: false,
+        }
+    }
+
+    /// Borrow the shared display's existing input/rendering paths for this pane.
+    pub fn swap(&mut self, display: &mut Display) {
+        mem::swap(&mut self.size_info, &mut display.size_info);
+        mem::swap(&mut self.highlighted_hint, &mut display.highlighted_hint);
+        mem::swap(&mut self.highlighted_hint_age, &mut display.highlighted_hint_age);
+        mem::swap(&mut self.vi_highlighted_hint, &mut display.vi_highlighted_hint);
+        mem::swap(&mut self.vi_highlighted_hint_age, &mut display.vi_highlighted_hint_age);
+        mem::swap(&mut self.cursor_hidden, &mut display.cursor_hidden);
+        mem::swap(&mut self.visual_bell, &mut display.visual_bell);
+        mem::swap(&mut self.hint_state, &mut display.hint_state);
+        mem::swap(&mut self.ime_preedit, &mut display.ime.preedit);
+        mem::swap(&mut self.damage_tracker, &mut display.damage_tracker);
+        mem::swap(&mut self.hint_mouse_point, &mut display.hint_mouse_point);
+        mem::swap(&mut self.pending_update, &mut display.pending_update);
+        mem::swap(&mut self.split, &mut display.split);
+    }
+}
+
 pub struct Display {
     pub window: Window,
 
@@ -396,6 +510,8 @@ pub struct Display {
     context: ManuallyDrop<PossiblyCurrentContext>,
 
     glyph_cache: GlyphCache,
+    tab_glyph_cache: Option<Result<GlyphCache, crossfont::Error>>,
+    split: bool,
     meter: Meter,
 }
 
@@ -525,6 +641,8 @@ impl Display {
             raw_window_handle,
             damage_tracker,
             glyph_cache,
+            tab_glyph_cache: None,
+            split: false,
             hint_state,
             size_info,
             font_size,
@@ -638,6 +756,8 @@ impl Display {
 
     /// Reset glyph cache.
     fn reset_glyph_cache(&mut self) {
+        // Both caches contain coordinates in the same renderer atlas.
+        self.tab_glyph_cache = None;
         let cache = &mut self.glyph_cache;
         self.renderer.with_loader(|mut api| {
             cache.reset_glyph_cache(&mut api);
@@ -687,7 +807,15 @@ impl Display {
             height = dimensions.height as f32;
         }
 
-        let padding = config.window.padding(self.window.scale_factor as f32);
+        let scale = self.window.scale_factor as f32;
+        let mut padding = config.window.padding(scale);
+        if self.split {
+            let inset = (5. * scale).round();
+            let max_x = ((width - cell_width * MIN_COLUMNS as f32) / 2.).max(0.);
+            let max_y = ((height - cell_height * MIN_SCREEN_LINES as f32) / 2.).max(0.);
+            padding.0 = padding.0.max(inset).min(max_x);
+            padding.1 = padding.1.max(inset).min(max_y);
+        }
 
         let mut new_size = SizeInfo::new(
             width,
@@ -697,6 +825,11 @@ impl Display {
             padding.0,
             padding.1,
             config.window.dynamic_padding,
+        )
+        .with_origin(
+            self.size_info.origin_x,
+            self.size_info.origin_y,
+            self.size_info.framebuffer_height,
         );
 
         // Update number of column/lines in the viewport.
@@ -711,8 +844,8 @@ impl Display {
         }
 
         // Resize when terminal when its dimensions have changed.
-        if self.size_info.screen_lines() != new_size.screen_lines
-            || self.size_info.columns() != new_size.columns()
+        if terminal.screen_lines() != new_size.screen_lines
+            || terminal.columns() != new_size.columns()
         {
             // Resize PTY.
             pty_resize_handle.on_resize(new_size.into());
@@ -749,8 +882,9 @@ impl Display {
 
         // Resize renderer.
         if renderer_update.resize {
-            let width = NonZeroU32::new(self.size_info.width() as u32).unwrap();
-            let height = NonZeroU32::new(self.size_info.height() as u32).unwrap();
+            let size = self.window.inner_size();
+            let width = NonZeroU32::new(size.width.max(1)).unwrap();
+            let height = NonZeroU32::new(size.height.max(1)).unwrap();
             self.surface.resize(&self.context, width, height);
         }
 
@@ -775,10 +909,10 @@ impl Display {
     pub fn draw<T: EventListener>(
         &mut self,
         mut terminal: MutexGuard<'_, Term<T>>,
-        scheduler: &mut Scheduler,
         message_buffer: &MessageBuffer,
         config: &UiConfig,
         search_state: &mut SearchState,
+        dim: bool,
     ) {
         // Collect renderable content before the terminal is dropped.
         let mut content = RenderableContent::new(config, self, &terminal, search_state);
@@ -793,6 +927,7 @@ impl Display {
         let cursor = content.cursor();
 
         let cursor_point = terminal.grid().cursor.point;
+        let terminal_focused = terminal.is_focused;
         let total_lines = terminal.grid().total_lines();
         let metrics = self.glyph_cache.font_metrics();
         let size_info = self.size_info;
@@ -835,6 +970,17 @@ impl Display {
         // Make sure this window's OpenGL context is active.
         self.make_current();
 
+        self.renderer.resize(&size_info);
+        unsafe {
+            gl::Enable(gl::SCISSOR_TEST);
+            gl::Scissor(
+                size_info.origin_x as i32,
+                size_info.viewport_y() as i32,
+                size_info.width as i32,
+                size_info.height as i32,
+            );
+        }
+
         self.renderer.clear(background_color, config.window_opacity());
         let mut lines = RenderLines::new();
 
@@ -868,6 +1014,11 @@ impl Display {
                         damage_tracker.frame().damage_point(cell.point);
                         cell.flags.insert(Flags::UNDERLINE);
                     }
+                }
+
+                if dim {
+                    cell.fg = cell.fg.mix(cell.bg, 0.20);
+                    cell.underline = cell.underline.mix(cell.bg, 0.20);
                 }
 
                 // Update underline/strikeout.
@@ -949,7 +1100,7 @@ impl Display {
         };
 
         // Handle IME.
-        if self.ime.is_enabled() {
+        if self.ime.is_enabled() && terminal_focused {
             if let Some(point) = ime_position {
                 let (fg, bg) = if search_state.regex().is_some() {
                     (config.colors.footer_bar_foreground(), config.colors.footer_bar_background())
@@ -1016,9 +1167,6 @@ impl Display {
             self.draw_hyperlink_preview(config, cursor_point, display_offset);
         }
 
-        // Notify winit that we're about to present.
-        self.window.pre_present_notify();
-
         // Highlight damage for debugging.
         if self.damage_tracker.debug {
             let damage = self.damage_tracker.shape_frame_damage(self.size_info.into());
@@ -1027,7 +1175,27 @@ impl Display {
             self.renderer.draw_rects(&self.size_info, &metrics, rects);
         }
 
-        // Clearing debug highlights from the previous frame requires full redraw.
+        self.damage_tracker.swap_damage();
+    }
+
+    /// Clear the complete surface before compositing its panes.
+    pub fn begin_frame(&mut self, config: &UiConfig) {
+        self.process_renderer_update();
+        self.make_current();
+        unsafe {
+            gl::Disable(gl::SCISSOR_TEST);
+        }
+        self.renderer.clear(self.colors[NamedColor::Background], config.window_opacity());
+    }
+
+    /// Present a complete window after drawing all visible panes and window chrome.
+    pub fn present(&mut self, scheduler: &mut Scheduler) {
+        unsafe {
+            gl::Disable(gl::SCISSOR_TEST);
+        }
+        self.window.pre_present_notify();
+        // Pane damage is local; conservatively submit the complete composited frame.
+        self.damage_tracker.frame().mark_fully_damaged();
         self.swap_buffers();
 
         if matches!(self.raw_window_handle, RawWindowHandle::Xcb(_) | RawWindowHandle::Xlib(_)) {
@@ -1474,7 +1642,7 @@ impl Drop for Display {
 /// Input method state.
 #[derive(Debug, Default)]
 pub struct Ime {
-    /// Whether the IME is enabled.
+    /// Whether the native window's IME is enabled.
     enabled: bool,
 
     /// Current IME preedit.

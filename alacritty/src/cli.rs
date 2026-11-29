@@ -1,3 +1,5 @@
+// Modified by the Talacritty project.
+
 use std::cmp::max;
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
@@ -19,7 +21,7 @@ use crate::logging::LOG_TARGET_IPC_CONFIG;
 
 /// CLI options for the main Alacritty executable.
 #[derive(Parser, Default, Debug)]
-#[clap(author, about, version = env!("VERSION"))]
+#[clap(name = "talacritty", author, about, version = env!("VERSION"))]
 pub struct Options {
     /// Print all events to STDOUT.
     #[clap(long)]
@@ -209,7 +211,7 @@ impl From<TerminalOptions> for PtyOptions {
 /// Window specific cli options which can be passed to new windows via IPC.
 #[derive(Serialize, Deserialize, Args, Default, Debug, Clone, PartialEq, Eq)]
 pub struct WindowIdentity {
-    /// Defines the window title [default: Alacritty].
+    /// Defines the window title [default: Talacritty].
     #[clap(short = 'T', short_alias('t'), long)]
     pub title: Option<String>,
 
@@ -540,12 +542,12 @@ mod tests {
         let mut clap = Options::command();
 
         for (shell, file) in &[
-            (Shell::Bash, "alacritty.bash"),
-            (Shell::Fish, "alacritty.fish"),
-            (Shell::Zsh, "_alacritty"),
+            (Shell::Bash, "talacritty.bash"),
+            (Shell::Fish, "talacritty.fish"),
+            (Shell::Zsh, "_talacritty"),
         ] {
             let mut generated = Vec::new();
-            clap_complete::generate(*shell, &mut clap, "alacritty", &mut generated);
+            clap_complete::generate(*shell, &mut clap, "talacritty", &mut generated);
             let generated = String::from_utf8_lossy(&generated);
 
             let mut completion = String::new();
@@ -555,13 +557,21 @@ mod tests {
             assert_eq!(generated, completion);
         }
 
-        // NOTE: Use this to generate new completions.
+        // NOTE: Run the ignored `regenerate_talacritty_completions` test to update these files.
         //
-        // let mut file = File::create("../extra/completions/alacritty.bash").unwrap();
-        // clap_complete::generate(Shell::Bash, &mut clap, "alacritty", &mut file);
-        // let mut file = File::create("../extra/completions/alacritty.fish").unwrap();
-        // clap_complete::generate(Shell::Fish, &mut clap, "alacritty", &mut file);
-        // let mut file = File::create("../extra/completions/_alacritty").unwrap();
-        // clap_complete::generate(Shell::Zsh, &mut clap, "alacritty", &mut file);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "explicitly regenerates Talacritty shell completion files"]
+    fn regenerate_talacritty_completions() {
+        for (shell, name) in [
+            (Shell::Bash, "talacritty.bash"),
+            (Shell::Fish, "talacritty.fish"),
+            (Shell::Zsh, "_talacritty"),
+        ] {
+            let mut file = File::create(format!("../extra/completions/{name}")).unwrap();
+            clap_complete::generate(shell, &mut Options::command(), "talacritty", &mut file);
+        }
     }
 }

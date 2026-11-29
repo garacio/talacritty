@@ -1,5 +1,7 @@
 ALACRITTY-BINDINGS(5)
 
+; Modified by the Talacritty project.
+
 # NAME
 
 alacritty-bindings - Default configuration file bindings.
@@ -8,6 +10,19 @@ alacritty-bindings - Default configuration file bindings.
 
 This page documents all key and mouse bindings for the default Alacritty
 configuration. See *alacritty*(5) for full configuration format documentation.
+
+# TALACRITTY LINUX ADDITIONS
+
+The Talacritty fork adds the following configurable bindings:
+
+- *Control+Shift+T*: CreateNewTab
+- *Control+Shift+W*: ClosePane
+- *Control+PageDown*: SelectNextTab
+- *Control+PageUp*: SelectPreviousTab
+- *Control+Shift+D*: SplitHorizontal (left/right)
+- *Control+Shift+E*: SplitVertical (top/bottom)
+- *Control+Tab*: SelectNextPane
+- *Control+Shift+Tab*: SelectPreviousPane
 
 # MOUSE BINDINGS
 

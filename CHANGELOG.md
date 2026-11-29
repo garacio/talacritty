@@ -1,5 +1,7 @@
 # Changelog
 
+This file includes changes made by the Talacritty project.
+
 All notable changes to Alacritty are documented in this file.
 The sections should follow the order `Packaging`, `Added`, `Changed`, `Fixed` and `Removed`.
 
@@ -7,6 +9,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 Notable changes to the `alacritty_terminal` crate are documented in its
 [CHANGELOG](./alacritty_terminal/CHANGELOG.md).
+
+## Talacritty (unreleased)
+
+### Added
+
+- Linux tabs with a clickable tab bar, titles and background activity indicators
+- Nested left/right and top/bottom terminal splits with keyboard and click-to-focus navigation
+- Independent search, scrollback and PTY lifecycle for each pane
+- `talacritty` executable and isolated `TALACRITTY_SOCKET` IPC namespace
+- Isolated Xvfb integration test for input routing, resizing, background queries and closing sessions
 
 ## 0.18.0-dev
 

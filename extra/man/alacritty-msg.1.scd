@@ -1,5 +1,7 @@
 ALACRITTY-MSG(1)
 
+; Modified by the Talacritty project.
+
 # NAME
 
 alacritty-msg - Send messages to Alacritty.
@@ -35,7 +37,7 @@ making it possible to control Alacritty without directly accessing it.
 
 			Defines the window title.
 
-			Default: _Alacritty_
+			Default: _Talacritty_
 
 		*--class* _<GENERAL>_ | _<GENERAL>_,_<INSTANCE>_
 

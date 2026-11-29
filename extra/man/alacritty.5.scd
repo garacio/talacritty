@@ -1,5 +1,7 @@
 ALACRITTY(5)
 
+; Modified by the Talacritty project.
+
 # NAME
 
 Alacritty - TOML configuration file format.
@@ -161,7 +163,7 @@ This section documents the *[window]* table of the configuration file.
 
 	Window title.
 
-	Default: _"Alacritty"_
+	Default: _"Talacritty"_
 
 *dynamic_title* = _true_ | _false_
 
@@ -961,8 +963,11 @@ _https://docs.rs/winit/latest/winit/keyboard/enum.Key.html#variant.Dead_
 			Enter fullscreen without occupying another space.
 		*HideOtherApplications*
 			Hide all windows other than Alacritty.
+
+		_Tab actions (Talacritty Linux and native macOS tabs):_
+
 		*CreateNewTab*
-			Create new window in a tab.
+			Create a terminal tab. On Linux, inherit the focused pane's working directory.
 		*SelectNextTab*
 			Select next tab.
 		*SelectPreviousTab*
@@ -987,6 +992,19 @@ _https://docs.rs/winit/latest/winit/keyboard/enum.Key.html#variant.Dead_
 			Select the ninth tab.
 		*SelectLastTab*
 			Select the last tab.
+
+		_Talacritty pane actions:_
+
+		*ClosePane*
+			Close the focused terminal pane. Remove the tab when its last pane exits.
+		*SplitHorizontal*
+			Split the focused pane into left and right panes.
+		*SplitVertical*
+			Split the focused pane into top and bottom panes.
+		*SelectNextPane*
+			Focus the next pane in layout order.
+		*SelectPreviousPane*
+			Focus the previous pane in layout order.
 
 		_Linux/BSD exclusive:_
 

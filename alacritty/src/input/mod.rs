@@ -1,3 +1,5 @@
+// Modified by the Talacritty project.
+
 //! Handle input from winit.
 //!
 //! Certain key combinations should send some escape sequence back to the PTY.
@@ -49,6 +51,8 @@ use crate::event::{
 };
 use crate::message_bar::{self, Message};
 use crate::scheduler::{Scheduler, TimerId, Topic};
+use crate::session::SessionId;
+use crate::workspace::{Axis, WorkspaceAction};
 
 pub mod keyboard;
 
@@ -80,6 +84,13 @@ pub struct Processor<T: EventListener, A: ActionContext<T>> {
 }
 
 pub trait ActionContext<T: EventListener> {
+    fn session_id(&self) -> SessionId;
+    fn key_binding_available(&self, _action: &Action) -> bool {
+        true
+    }
+    fn set_vi_ime_inhibited(&mut self, _inhibited: bool) {}
+    fn close_terminal(&mut self) {}
+    fn workspace_action(&mut self, _action: WorkspaceAction) {}
     fn write_to_pty<B: Into<Cow<'static, [u8]>>>(&self, _data: B) {}
     fn mark_dirty(&mut self) {}
     fn size_info(&self) -> SizeInfo;
@@ -343,10 +354,14 @@ impl<T: EventListener> Execute<T> for Action {
             #[cfg(not(target_os = "macos"))]
             Action::Hide => ctx.window().set_visible(false),
             Action::Minimize => ctx.window().set_minimized(true),
-            Action::Quit => {
-                ctx.window().hold = false;
-                ctx.terminal_mut().exit();
+            Action::Quit => ctx.close_terminal(),
+            Action::ClosePane => ctx.workspace_action(WorkspaceAction::ClosePane),
+            Action::SplitHorizontal => {
+                ctx.workspace_action(WorkspaceAction::Split(Axis::Horizontal))
             },
+            Action::SplitVertical => ctx.workspace_action(WorkspaceAction::Split(Axis::Vertical)),
+            Action::SelectNextPane => ctx.workspace_action(WorkspaceAction::NextPane),
+            Action::SelectPreviousPane => ctx.workspace_action(WorkspaceAction::PreviousPane),
             Action::IncreaseFontSize => ctx.change_font_size(FONT_SIZE_STEP),
             Action::DecreaseFontSize => ctx.change_font_size(-FONT_SIZE_STEP),
             Action::ResetFontSize => ctx.reset_font_size(),
@@ -403,6 +418,38 @@ impl<T: EventListener> Execute<T> for Action {
             },
             Action::ClearHistory => ctx.terminal_mut().clear_screen(ClearMode::Saved),
             Action::ClearLogNotice => ctx.pop_message(),
+            #[cfg(not(target_os = "macos"))]
+            Action::CreateNewTab => ctx.workspace_action(WorkspaceAction::NewTab),
+            #[cfg(not(target_os = "macos"))]
+            Action::SelectNextTab => ctx.workspace_action(WorkspaceAction::NextTab),
+            #[cfg(not(target_os = "macos"))]
+            Action::SelectPreviousTab => ctx.workspace_action(WorkspaceAction::PreviousTab),
+            #[cfg(not(target_os = "macos"))]
+            Action::SelectLastTab => ctx.workspace_action(WorkspaceAction::LastTab),
+            #[cfg(not(target_os = "macos"))]
+            Action::SelectTab1
+            | Action::SelectTab2
+            | Action::SelectTab3
+            | Action::SelectTab4
+            | Action::SelectTab5
+            | Action::SelectTab6
+            | Action::SelectTab7
+            | Action::SelectTab8
+            | Action::SelectTab9 => {
+                let index = match self {
+                    Action::SelectTab1 => 0,
+                    Action::SelectTab2 => 1,
+                    Action::SelectTab3 => 2,
+                    Action::SelectTab4 => 3,
+                    Action::SelectTab5 => 4,
+                    Action::SelectTab6 => 5,
+                    Action::SelectTab7 => 6,
+                    Action::SelectTab8 => 7,
+                    Action::SelectTab9 => 8,
+                    _ => unreachable!(),
+                };
+                ctx.workspace_action(WorkspaceAction::SelectTab(index));
+            },
             #[cfg(not(target_os = "macos"))]
             Action::CreateNewWindow => ctx.create_new_window(),
             Action::SpawnNewInstance => ctx.spawn_new_instance(),
@@ -713,7 +760,11 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
         }
         self.ctx.display().highlighted_hint = hint;
 
-        let timer_id = TimerId::new(Topic::SelectionScrolling, self.ctx.window().id());
+        let timer_id = TimerId::for_session(
+            Topic::SelectionScrolling,
+            self.ctx.window().id(),
+            self.ctx.session_id(),
+        );
         self.ctx.scheduler_mut().unschedule(timer_id);
 
         if let MouseButton::Left | MouseButton::Right = button {
@@ -1117,6 +1168,7 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
         let scale_factor = self.ctx.window().scale_factor;
         let size = self.ctx.size_info();
         let window_id = self.ctx.window().id();
+        let session_id = self.ctx.session_id();
         let scheduler = self.ctx.scheduler_mut();
 
         // Scale constants by DPI.
@@ -1134,15 +1186,20 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
         } else if mouse_y >= start_bottom {
             start_bottom - mouse_y - step
         } else {
-            scheduler.unschedule(TimerId::new(Topic::SelectionScrolling, window_id));
+            scheduler.unschedule(TimerId::for_session(
+                Topic::SelectionScrolling,
+                window_id,
+                session_id,
+            ));
             return;
         };
 
         // Scale number of lines scrolled based on distance to boundary.
-        let event = Event::new(EventType::Scroll(Scroll::Delta(delta / step)), Some(window_id));
+        let event = Event::new(EventType::Scroll(Scroll::Delta(delta / step)), Some(window_id))
+            .with_session(session_id);
 
         // Schedule event.
-        let timer_id = TimerId::new(Topic::SelectionScrolling, window_id);
+        let timer_id = TimerId::for_session(Topic::SelectionScrolling, window_id, session_id);
         scheduler.unschedule(timer_id);
         scheduler.schedule(event, SELECTION_SCROLLING_INTERVAL, true, timer_id);
     }
@@ -1167,6 +1224,7 @@ mod tests {
     impl EventListener for MockEventProxy {}
 
     struct ActionContext<'a, T> {
+        session_id: SessionId,
         pub terminal: &'a mut Term<T>,
         pub size_info: &'a SizeInfo,
         pub mouse: &'a mut Mouse,
@@ -1178,6 +1236,10 @@ mod tests {
     }
 
     impl<T: EventListener> super::ActionContext<T> for ActionContext<'_, T> {
+        fn session_id(&self) -> SessionId {
+            self.session_id
+        }
+
         fn search_next(
             &mut self,
             _origin: Point,
@@ -1316,6 +1378,7 @@ mod tests {
                 let mut message_buffer = MessageBuffer::default();
 
                 let context = ActionContext {
+                    session_id: SessionId::new(),
                     terminal: &mut terminal,
                     mouse: &mut mouse,
                     size_info: &size,

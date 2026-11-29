@@ -1,3 +1,5 @@
+// Modified by the Talacritty project.
+
 //! Alacritty - The GPU Enhanced Terminal.
 
 #![warn(rust_2018_idioms, future_incompatible)]
@@ -45,8 +47,10 @@ mod panic;
 mod polling;
 mod renderer;
 mod scheduler;
+mod session;
 mod string;
 mod window_context;
+mod workspace;
 
 mod gl {
     #![allow(clippy::all, unsafe_op_in_unsafe_fn)]
@@ -141,7 +145,7 @@ fn alacritty(mut options: Options) -> Result<(), Box<dyn Error>> {
     let log_file = logging::initialize(&options, window_event_loop.create_proxy())
         .expect("Unable to initialize logger");
 
-    info!("Welcome to Alacritty");
+    info!("Welcome to Talacritty (based on Alacritty)");
     info!("Version {}", env!("VERSION"));
 
     #[cfg(all(feature = "x11", not(any(target_os = "macos", windows))))]

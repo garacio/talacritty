@@ -1,3 +1,5 @@
+// Modified by the Talacritty project.
+
 //! Logging for Alacritty.
 //!
 //! The main executable is supposed to call `initialize()` exactly once during
@@ -54,6 +56,7 @@ const ALLOWED_TARGETS: &[&str] = &[
     "alacritty_config_derive",
     "alacritty_terminal",
     "alacritty",
+    "talacritty",
     "crossfont",
 ];
 
@@ -245,5 +248,16 @@ impl Write for OnDemandLogFile {
 
     fn flush(&mut self) -> Result<(), io::Error> {
         self.file()?.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn executable_log_target_is_enabled_after_renaming() {
+        let target = module_path!().split("::").next().unwrap();
+        assert!(is_allowed_target(Level::Info, target));
     }
 }

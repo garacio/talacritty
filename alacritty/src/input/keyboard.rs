@@ -1,3 +1,5 @@
+// Modified by the Talacritty project.
+
 use std::borrow::Cow;
 
 use winit::event::{ElementState, KeyEvent};
@@ -12,7 +14,6 @@ use alacritty_terminal::term::TermMode;
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 
 use crate::config::{Action, BindingKey, BindingMode, KeyBinding};
-use crate::display::window::ImeInhibitor;
 use crate::event::TYPING_SEARCH_DELAY;
 use crate::input::{ActionContext, Execute, Processor};
 use crate::scheduler::{TimerId, Topic};
@@ -30,7 +31,7 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
 
         if key.state == ElementState::Released {
             if self.ctx.inline_search_state().char_pending {
-                self.ctx.window().set_ime_inhibitor(ImeInhibitor::VI, false);
+                self.ctx.set_vi_ime_inhibited(false);
             }
             self.key_release(key, mode, mods);
             return;
@@ -205,7 +206,7 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
         };
 
         // Get the action of a key binding.
-        let mut binding_action = |binding: &KeyBinding| {
+        let mut binding_action = |ctx: &A, binding: &KeyBinding| {
             let key = match (&binding.trigger, &logical_key) {
                 (BindingKey::Scancode(_), _) => BindingKey::Scancode(key.physical_key),
                 (_, code) => {
@@ -213,7 +214,9 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
                 },
             };
 
-            if binding.is_triggered_by(mode, mods, &key) {
+            if binding.is_triggered_by(mode, mods, &key)
+                && ctx.key_binding_available(&binding.action)
+            {
                 // Pass through the key if any of the bindings has the `ReceiveChar` action.
                 *suppress_chars.get_or_insert(true) &= binding.action != Action::ReceiveChar;
 
@@ -227,7 +230,7 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
         // Trigger matching key bindings.
         for i in 0..self.ctx.config().key_bindings().len() {
             let binding = &self.ctx.config().key_bindings()[i];
-            if let Some(action) = binding_action(binding) {
+            if let Some(action) = binding_action(&self.ctx, binding) {
                 action.execute(&mut self.ctx);
             }
         }
@@ -240,7 +243,7 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
                 None => continue,
             };
 
-            if let Some(action) = binding_action(binding) {
+            if let Some(action) = binding_action(&self.ctx, binding) {
                 action.execute(&mut self.ctx);
             }
         }
@@ -279,7 +282,11 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
     /// Reset search delay.
     fn reset_search_delay(&mut self) {
         if self.ctx.search_active() {
-            let timer_id = TimerId::new(Topic::DelayedSearch, self.ctx.window().id());
+            let timer_id = TimerId::for_session(
+                Topic::DelayedSearch,
+                self.ctx.window().id(),
+                self.ctx.session_id(),
+            );
             let scheduler = self.ctx.scheduler_mut();
             if let Some(timer) = scheduler.unschedule(timer_id) {
                 scheduler.schedule(timer.event, TYPING_SEARCH_DELAY, false, timer.id);

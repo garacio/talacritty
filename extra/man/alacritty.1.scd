@@ -1,5 +1,7 @@
 ALACRITTY(1)
 
+; Modified by the Talacritty project.
+
 # NAME
 
 Alacritty - A fast, cross-platform, OpenGL terminal emulator.
@@ -96,7 +98,7 @@ set of features with high performance.
 
 	Defines the window title.
 
-	Default: _Alacritty_
+	Default: _Talacritty_
 
 *--working-directory* _<WORKING_DIRECTORY>_
 

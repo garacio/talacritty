@@ -1,3 +1,5 @@
+// Modified by the Talacritty project.
+
 #[cfg(not(any(target_os = "macos", windows)))]
 use winit::platform::startup_notify::{
     self, EventLoopExtStartupNotify, WindowAttributesExtStartupNotify,
@@ -18,6 +20,7 @@ use {
     png::Decoder,
 };
 
+use std::borrow::Cow;
 use std::fmt::{self, Display, Formatter};
 
 #[cfg(target_os = "macos")]
@@ -43,7 +46,7 @@ use alacritty_terminal::index::Point;
 
 use crate::cli::WindowOptions;
 use crate::config::UiConfig;
-use crate::config::window::{Decorations, Identity, WindowConfig};
+use crate::config::window::{DEFAULT_TITLE, Decorations, Identity, WindowConfig};
 use crate::display::SizeInfo;
 
 /// Window icon for `_NET_WM_ICON` property.
@@ -53,6 +56,17 @@ const WINDOW_ICON: &[u8] = include_bytes!("../../extra/logo/compat/alacritty-ter
 /// This should match the definition of IDI_ICON from `alacritty.rc`.
 #[cfg(windows)]
 const IDI_ICON: u16 = 0x101;
+
+/// Adapt Alacritty's stock title and `Alacritty@host` titles from shared configurations.
+pub fn display_title(title: &str) -> Cow<'_, str> {
+    if title == "Alacritty" {
+        DEFAULT_TITLE.into()
+    } else if let Some(host) = title.strip_prefix("Alacritty@") {
+        format!("{DEFAULT_TITLE}@{host}").into()
+    } else {
+        title.into()
+    }
+}
 
 /// Window errors.
 #[derive(Debug)]
@@ -110,16 +124,14 @@ pub struct Window {
     /// Flag indicating whether redraw was requested.
     pub requested_redraw: bool,
 
-    /// Hold the window when terminal exits.
-    pub hold: bool,
-
     window: WinitWindow,
 
     /// Current window title.
     title: String,
 
     is_x11: bool,
-    current_mouse_cursor: CursorIcon,
+    pane_mouse_cursor: CursorIcon,
+    chrome_cursor: Option<CursorIcon>,
     mouse_visible: bool,
     ime_inhibitor: ImeInhibitor,
 }
@@ -174,7 +186,7 @@ impl Window {
         }
 
         window_attributes = window_attributes
-            .with_title(&identity.title)
+            .with_title(display_title(&identity.title))
             .with_theme(config.window.theme())
             .with_visible(false)
             .with_transparent(true)
@@ -186,8 +198,8 @@ impl Window {
         let window = event_loop.create_window(window_attributes)?;
 
         // Text cursor.
-        let current_mouse_cursor = CursorIcon::Text;
-        window.set_cursor(current_mouse_cursor);
+        let pane_mouse_cursor = CursorIcon::Text;
+        window.set_cursor(pane_mouse_cursor);
 
         // Enable IME.
         window.set_ime_allowed(true);
@@ -204,10 +216,10 @@ impl Window {
         let is_x11 = matches!(window.window_handle().unwrap().as_raw(), RawWindowHandle::Xlib(_));
 
         Ok(Self {
-            hold: options.terminal_options.hold,
             requested_redraw: false,
             title: identity.title,
-            current_mouse_cursor,
+            pane_mouse_cursor,
+            chrome_cursor: None,
             mouse_visible: true,
             has_frame: true,
             scale_factor,
@@ -247,10 +259,10 @@ impl Window {
     #[inline]
     pub fn set_title(&mut self, title: String) {
         self.title = title;
-        self.window.set_title(&self.title);
+        self.window.set_title(&display_title(&self.title));
     }
 
-    /// Get the window title.
+    /// Get the title before display adaptation for comparisons with configuration values.
     #[inline]
     pub fn title(&self) -> &str {
         &self.title
@@ -266,9 +278,19 @@ impl Window {
 
     #[inline]
     pub fn set_mouse_cursor(&mut self, cursor: CursorIcon) {
-        if cursor != self.current_mouse_cursor {
-            self.current_mouse_cursor = cursor;
-            self.window.set_cursor(cursor);
+        if cursor != self.pane_mouse_cursor {
+            self.pane_mouse_cursor = cursor;
+            if self.chrome_cursor.is_none() {
+                self.window.set_cursor(cursor);
+            }
+        }
+    }
+
+    /// Keep the chrome cursor while terminal events update the pane's cursor.
+    pub fn set_chrome_cursor(&mut self, cursor: Option<CursorIcon>) {
+        if self.chrome_cursor != cursor {
+            self.chrome_cursor = cursor;
+            self.window.set_cursor(cursor.unwrap_or(self.pane_mouse_cursor));
         }
     }
 
@@ -446,14 +468,28 @@ impl Window {
         }
     }
 
+    /// Project the active pane's input state onto the native window in one step.
+    pub fn set_active_ime_state(&mut self, focused: bool, vi_inhibited: bool) {
+        let was_allowed = self.ime_inhibitor.is_empty();
+        self.ime_inhibitor.set(ImeInhibitor::FOCUS, !focused);
+        self.ime_inhibitor.set(ImeInhibitor::VI, vi_inhibited);
+        let allowed = self.ime_inhibitor.is_empty();
+        if was_allowed != allowed {
+            self.window.set_ime_allowed(allowed);
+        }
+    }
+
     /// Adjust the IME editor position according to the new location of the cursor.
     pub fn update_ime_position(&self, point: Point<usize>, size: &SizeInfo) {
         // NOTE: X11 doesn't support cursor area, so we need to offset manually to not obscure
         // the text.
         let offset = if self.is_x11 { 1 } else { 0 };
-        let nspot_x = f64::from(size.padding_x() + point.column.0 as f32 * size.cell_width());
-        let nspot_y =
-            f64::from(size.padding_y() + (point.line + offset) as f32 * size.cell_height());
+        let nspot_x = f64::from(
+            size.origin_x() + size.padding_x() + point.column.0 as f32 * size.cell_width(),
+        );
+        let nspot_y = f64::from(
+            size.origin_y() + size.padding_y() + (point.line + offset) as f32 * size.cell_height(),
+        );
 
         // NOTE: some compositors don't like excluding too much and try to render popup at the
         // bottom right corner of the provided area, so exclude just the full-width char to not

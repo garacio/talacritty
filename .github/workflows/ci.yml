@@ -1,3 +1,5 @@
+# Modified by the Talacritty project.
+
 name: CI
 
 on: [push, pull_request]
@@ -6,6 +8,32 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  linux-workspace:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux build and GUI test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig1-dev libfreetype6-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-0 libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri xvfb xdotool imagemagick fonts-dejavu-core
+      - name: Rust tests
+        run: cargo test --locked --workspace
+      - name: Clippy
+        run: cargo clippy --locked --all-targets
+      - name: Independent Linux backends
+        run: |
+          cargo check --locked -p alacritty --no-default-features --features x11
+          cargo check --locked -p alacritty --no-default-features --features wayland
+      - name: Real X11 workspace integration
+        run: |
+          cargo build --locked -p alacritty
+          python3 scripts/test_workspace.py --binary target/debug/talacritty --xvfb /usr/bin/Xvfb --xdotool /usr/bin/xdotool --output /tmp/talacritty-workspace-test
+      - name: Preserve GUI test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-workspace-test
+          path: /tmp/talacritty-workspace-test
   build:
     strategy:
       matrix:

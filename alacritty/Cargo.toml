@@ -1,5 +1,8 @@
+# Modified by the Talacritty project.
+
 [package]
 name = "alacritty"
+autobins = false
 version = "0.18.0-dev"
 authors = ["Christian Duerr <contact@christianduerr.com>", "Joe Wilm <joe@jwilm.com>"]
 license = "Apache-2.0"
@@ -9,6 +12,10 @@ homepage = "https://alacritty.org"
 repository = "https://github.com/alacritty/alacritty"
 edition.workspace = true
 rust-version.workspace = true
+
+[[bin]]
+name = "talacritty"
+path = "src/main.rs"
 
 [dependencies.alacritty_terminal]
 path = "../alacritty_terminal"

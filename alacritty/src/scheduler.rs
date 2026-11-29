@@ -1,3 +1,5 @@
+// Modified by the Talacritty project.
+
 //! Scheduler for emitting events at a specific time in the future.
 
 use std::collections::VecDeque;
@@ -7,17 +9,23 @@ use winit::event_loop::EventLoopProxy;
 use winit::window::WindowId;
 
 use crate::event::Event;
+use crate::session::SessionId;
 
 /// ID uniquely identifying a timer.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct TimerId {
     topic: Topic,
     window_id: WindowId,
+    session_id: Option<SessionId>,
 }
 
 impl TimerId {
     pub fn new(topic: Topic, window_id: WindowId) -> Self {
-        Self { topic, window_id }
+        Self { topic, window_id, session_id: None }
+    }
+
+    pub fn for_session(topic: Topic, window_id: WindowId, session_id: SessionId) -> Self {
+        Self { topic, window_id, session_id: Some(session_id) }
     }
 }
 
@@ -106,5 +114,9 @@ impl Scheduler {
     /// stick around forever and cause a memory leak.
     pub fn unschedule_window(&mut self, window_id: WindowId) {
         self.timers.retain(|timer| timer.id.window_id != window_id);
+    }
+
+    pub fn unschedule_session(&mut self, session_id: SessionId) {
+        self.timers.retain(|timer| timer.id.session_id != Some(session_id));
     }
 }

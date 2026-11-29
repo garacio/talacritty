@@ -1,3 +1,5 @@
+// Modified by the Talacritty project.
+
 use std::fmt::{self, Formatter};
 
 use log::{error, warn};
@@ -13,8 +15,8 @@ use alacritty_config_derive::{ConfigDeserialize, SerdeReplace};
 use crate::config::LOG_TARGET_CONFIG;
 use crate::config::ui_config::{Delta, Percentage};
 
-/// Default Alacritty name, used for window title and class.
-pub const DEFAULT_NAME: &str = "Alacritty";
+pub const DEFAULT_TITLE: &str = "Talacritty";
+const DEFAULT_CLASS: &str = "Alacritty";
 
 #[derive(ConfigDeserialize, Serialize, Debug, Clone, PartialEq)]
 pub struct WindowConfig {
@@ -166,7 +168,7 @@ pub struct Identity {
 
 impl Default for Identity {
     fn default() -> Self {
-        Self { title: DEFAULT_NAME.into(), class: Default::default() }
+        Self { title: DEFAULT_TITLE.into(), class: Default::default() }
     }
 }
 
@@ -215,7 +217,7 @@ impl Class {
 
 impl Default for Class {
     fn default() -> Self {
-        Self::new(DEFAULT_NAME, DEFAULT_NAME)
+        Self::new(DEFAULT_CLASS, DEFAULT_CLASS)
     }
 }
 

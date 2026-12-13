@@ -11,12 +11,12 @@ use winit::event_loop::EventLoopProxy;
 
 use alacritty_terminal::event::Event as TerminalEvent;
 use alacritty_terminal::term::{MIN_COLUMNS, MIN_SCREEN_LINES};
+#[cfg(not(windows))]
+use alacritty_terminal::tty::foreground_process_path;
 use winit::window::CursorIcon;
 
 use crate::cli::WindowOptions;
 use crate::clipboard::Clipboard;
-#[cfg(not(windows))]
-use crate::daemon::foreground_process_path;
 use crate::display::SizeInfo;
 use crate::display::tab_bar::{TabBarLayout, TabLabel, chrome_close_rect};
 use crate::event::{ActionContext, Event, EventType};

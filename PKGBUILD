@@ -1,7 +1,7 @@
 # This recipe builds the Talacritty checkout containing this file.
 pkgname=talacritty
 pkgver=0.18.0_dev
-pkgrel=2
+pkgrel=3
 pkgdesc='GPU-accelerated terminal emulator with tabs and split panes (Alacritty fork)'
 arch=('x86_64')
 url='https://github.com/garacio/talacritty'

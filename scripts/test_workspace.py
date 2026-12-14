@@ -140,6 +140,18 @@ def run(args):
         f'program = {json.dumps(sys.executable)}\n'
         f'args = {json.dumps([str(Path(__file__).resolve()), "--probe", str(output)])}\n'
         '[font]\nsize = 12.0\n[font.normal]\nfamily = "DejaVu Sans Mono"\n'
+        '[keyboard]\nbindings = [\n'
+        '  { key = "W", mods = "Alt", chars = "W" },\n'
+        '  { key = "Z", mods = "Alt", chars = "Z" },\n'
+        '  { key = "Y", mods = "Alt", chars = "Y" },\n'
+        '  { key = "E", mods = "Alt", action = "ReceiveChar" },\n'
+        '  { key = "Е", mods = "Control|Shift", mode = "Vi", chars = "vi" },\n'
+        '  { key = "C", mods = "Super", chars = "physical" },\n'
+        '  { key = "С", mods = "Super", chars = "logical" },\n'
+        '  { key = "S", mods = "Super", chars = "physical" },\n'
+        '  { key = "Ы", mods = "Super", chars = "logical" },\n'
+        '  { key = 31, mods = "Super", chars = "scan" },\n'
+        ']\n'
     )
     processes = []
     logs = []
@@ -184,6 +196,19 @@ def run(args):
         def key(sequence):
             xdo("key", "--clearmodifiers", sequence)
 
+        def layout(name, variant=""):
+            subprocess.run(["setxkbmap", "-layout", name, "-variant", variant], env=env, check=True)
+
+        def check_input(pid, expected, *sequences):
+            start = len(sessions()[pid]["input"])
+            for sequence in sequences:
+                key(sequence)
+            key("Return")
+            wait_for(f"{sequences} sends {expected!r} once",
+                     lambda: sessions()[pid]["input"][start:].endswith("\r"))
+            received = sessions()[pid]["input"][start:]
+            assert received == expected + "\r", (sequences, received)
+
         def mark(pid, text):
             xdo("type", "--clearmodifiers", "--delay", "1", "--", text)
             wait_for(f"{text!r} delivered to {pid}", lambda: text in sessions()[pid]["input"])
@@ -209,6 +234,17 @@ def run(args):
         first = next(iter(count(1)))
         window = xdo("search", "--pid", app.pid).splitlines()[0]
         xdo("windowfocus", "--sync", window)
+        # X11 keycodes stay fixed as the layout changes (evdev scancode + 8).
+        for name, variant, letter in (("us", "", "w"), ("fr", "", "z"), ("gr", "", "ς"),
+                                      ("us", "dvorak", ","), ("ru", "", "ц")):
+            layout(name, variant)
+            check_input(first, letter + "W", "25", "alt+25")
+        check_input(first, "logicalscan", "Super_L+54", "Super_L+39")
+        # ReceiveChar (E) and an unbound key (R) must send the original text.
+        check_input(first, "\x1bу\x1bк", "alt+26", "alt+27")
+        layout("de")
+        check_input(first, "zY@", "29", "alt+29", "ISO_Level3_Shift+24")
+        layout("us")
         mark(first, "FIRST")
         terminal_mode(first, "KEY_PROTOCOL_ON")
         for sequence, data in (("ctrl+Tab", "\x1b[9;5u"), ("ctrl+Page_Up", "\x1b[5;5~"),
@@ -216,15 +252,19 @@ def run(args):
             key(sequence)
             wait_for(f"{sequence} reaches the single pane", lambda: data in sessions()[first]["input"])
         terminal_mode(first, "KEY_PROTOCOL_OFF")
-        key("ctrl+shift+t")
+        layout("ru")
+        key("ctrl+shift+28")  # T
         second = next(iter(set(count(2)) - {first}))
+        layout("us")
         mark(second, "SECOND")
         key_changes_ime("ctrl+shift+space", "Disabled")
         key_changes_ime("ctrl+Page_Up", "Enabled")
         key_changes_ime("ctrl+Page_Down", "Disabled")
         key_changes_ime("ctrl+shift+space", "Enabled")
-        key("ctrl+shift+d")
+        layout("ru")
+        key("ctrl+shift+40")  # D
         third = next(iter(set(count(3)) - {first, second}))
+        layout("us")
         mark(third, "THIRD")
         key("ctrl+shift+e")
         fourth = next(iter(set(count(4)) - {first, second, third}))
@@ -243,8 +283,10 @@ def run(args):
         assert xdo("getwindowname", window) == f"session-{first}", "Hidden title replaced active title"
 
         normal_rows = sessions()[first]["sizes"][-1][1]
-        key("ctrl+shift+f")
+        layout("ru")
+        key("ctrl+shift+41")  # F
         wait_for("search reserves a row in the active pane", lambda: sessions()[first]["sizes"][-1][1] == normal_rows - 1)
+        layout("us")
         xdo("type", "--clearmodifiers", "--delay", "1", "--", "FIRST")
         key("ctrl+Page_Down")
         mark(fourth, "BACK_TO_FOURTH")
@@ -438,7 +480,8 @@ def run(args):
         held_window = xdo("search", "--pid", held.pid).splitlines()[0]
         assert xdo("getwindowname", held_window) == "Talacritty"
         xdo("windowfocus", "--sync", held_window)
-        key("ctrl+shift+w")
+        layout("fr")
+        key("ctrl+shift+25")  # W
         wait_for("explicit close overrides --hold", lambda: held.poll() is not None)
         assert held.returncode == 0
         (output / "results.json").write_text(json.dumps({"status": "passed", "sessions": sessions()}, indent=2))

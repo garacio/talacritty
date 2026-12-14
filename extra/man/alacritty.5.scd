@@ -785,6 +785,13 @@ _https://docs.rs/winit/latest/winit/keyboard/enum.Key.html#variant.Dead_
 		The _key_ field also supports using scancodes, which are specified as a
 		decimal number.
 
+		On Linux, Talacritty matches ASCII letters A-Z with Control, Alt or
+		Super by physical US QWERTY position, including combinations with Shift.
+		For example, Control+Shift+W uses the key labeled Ц on a Russian layout.
+		An active scancode binding takes precedence over a binding for the
+		actual non-ASCII character or punctuation, which in turn takes precedence
+		over the US letter. Plain and Shift-only bindings follow the layout.
+
 	*mods* = _"Command"_ | _"Control"_ | _"Option"_ | _"Super"_ | _"Shift"_ | _"Alt"_
 
 		Multiple modifiers can be combined using _|_, like this: _"Control |

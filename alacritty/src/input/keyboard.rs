@@ -18,6 +18,9 @@ use crate::event::TYPING_SEARCH_DELAY;
 use crate::input::{ActionContext, Execute, Processor};
 use crate::scheduler::{TimerId, Topic};
 
+#[cfg(target_os = "linux")]
+mod shortcuts;
+
 impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
     /// Process key input.
     pub fn key_input(&mut self, key: KeyEvent) {
@@ -205,18 +208,32 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
             key.logical_key.clone()
         };
 
+        let scancode = BindingKey::Scancode(key.physical_key);
+        let matches = |ctx: &A, binding: &KeyBinding, input: &BindingKey| {
+            binding.is_triggered_by(mode, mods, input) && ctx.key_binding_available(&binding.action)
+        };
+
+        // Resolve conflicts before executing actions, including hints in the same lookup.
+        #[cfg(target_os = "linux")]
+        let keycode =
+            shortcuts::resolve(logical_key, key.location, key.physical_key, mods, |input| {
+                let config = self.ctx.config();
+                let hints = config.hints.enabled.iter().filter_map(|hint| {
+                    hint.binding.as_ref().map(|binding| binding.key_binding(hint))
+                });
+                config.key_bindings().iter().chain(hints).any(|b| matches(&self.ctx, b, input))
+            });
+        #[cfg(not(target_os = "linux"))]
+        let keycode = Some(BindingKey::Keycode { key: logical_key, location: key.location.into() });
+
         // Get the action of a key binding.
         let mut binding_action = |ctx: &A, binding: &KeyBinding| {
-            let key = match (&binding.trigger, &logical_key) {
-                (BindingKey::Scancode(_), _) => BindingKey::Scancode(key.physical_key),
-                (_, code) => {
-                    BindingKey::Keycode { key: code.clone(), location: key.location.into() }
-                },
+            let input = match binding.trigger {
+                BindingKey::Scancode(_) => &scancode,
+                BindingKey::Keycode { .. } => keycode.as_ref()?,
             };
 
-            if binding.is_triggered_by(mode, mods, &key)
-                && ctx.key_binding_available(&binding.action)
-            {
+            if matches(ctx, binding, input) {
                 // Pass through the key if any of the bindings has the `ReceiveChar` action.
                 *suppress_chars.get_or_insert(true) &= binding.action != Action::ReceiveChar;
 

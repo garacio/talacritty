@@ -54,6 +54,22 @@ configuration applies to all panes in that window. There is no pane-addressed IP
 | Ctrl+Shift+E | Split into top and bottom panes |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous pane in layout order |
 
+On Linux, shortcuts that combine an ASCII letter (A–Z) with Ctrl, Alt or Super
+use the physical US QWERTY key position, with or without Shift. This applies to
+default shortcuts, custom bindings and hint activation on X11 and Wayland.
+No layout list is needed. For example, the same key closes a pane with
+Ctrl+Shift+W on US QWERTY, Ctrl+Shift+Ц on Russian, Ctrl+Shift+Z on French
+AZERTY and Ctrl+Shift+Σ on Greek.
+
+For the current modifiers and mode, an explicit scancode takes priority, followed
+by a binding for the actual non-ASCII character or punctuation, then the US letter.
+Only the winning binding key is used. Multiple actions assigned to that same key
+still run in configuration order. For example, an explicit Ctrl+Shift+М binding
+on Russian takes precedence over Ctrl+Shift+V.
+
+Plain typing, Shift-only bindings and unmodified Vi motions follow the active
+layout. Keys passed through to terminal programs retain their original input.
+
 Navigation shortcuts pass through to terminal applications when there is only one tab
 or pane to choose from. The wheel scrolls the pane under the pointer.
 
@@ -122,7 +138,7 @@ cargo check --locked -p alacritty --no-default-features --features x11
 cargo check --locked -p alacritty --no-default-features --features wayland
 ```
 
-For the real application test, install or provide Xvfb, xdotool and ImageMagick's `import`.
+For the real application test, provide Xvfb, xdotool, `setxkbmap` and ImageMagick's `import`.
 Use a new output directory for every run:
 
 ```sh
@@ -135,7 +151,9 @@ python3 scripts/test_workspace.py \
 ```
 
 The test creates an isolated display and deterministic PTY children without loading shell
-startup files. It checks nested split dimensions, keyboard and mouse routing, search across
+startup files. It switches XKB layouts (US, Russian, German, French, Greek and US Dvorak)
+and checks text input, AltGr, physical shortcuts and conflicting bindings. It also
+checks nested split dimensions, keyboard and mouse routing, search across
 tab changes, hidden terminal size-query replies, title isolation, font reload, resize of
 hidden PTYs, failed shell creation, background session exit, `--hold`, closing panes and
 closing a window with multiple live children. Logs, session
